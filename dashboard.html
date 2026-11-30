@@ -341,7 +341,8 @@
     'Marcos Brant':      'marcos.brant@grupoaspekto.com',
     'Davi Guimaraes':    'davi.guimaraes@grupoaspekto.com',
     'Breno Goncalves':   'breno.goncalves@grupoaspekto.com',
-    'Antonio Vilaca':    'antonio.vilaca@grupoaspekto.com'
+    'Antonio Vilaca':    'antonio.vilaca@grupoaspekto.com',
+    'Nathan Santos':     'nathan.santos@grupoaspekto.com'
   };
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -638,8 +639,18 @@
   function linhasSemSalesforce() {
     var nomes = null;
     try { nomes = JSON.parse(localStorage.getItem(CHAVE_VENDEDORES) || 'null'); } catch (e) {}
-    if (!Array.isArray(nomes) || !nomes.length) nomes = Object.keys(EMAIL_MAP);
+    if (!Array.isArray(nomes) || !nomes.length) nomes = Object.keys(EMAIL_MAP).map(nomeDoCRM);
     return nomes.map(function (n) { return { vendedor: n, negocios: null, minutos_parado: 0, status: '', semSalesforce: true }; });
+  }
+  // "Antonio Vilaca" do EMAIL_MAP vira "Antônio Vilaça", como o CRM escreve (pela chave do e-mail ou pelo nome).
+  function nomeDoCRM(nome) {
+    if (!abDados || !Array.isArray(abDados.vendedores)) return nome;
+    var chave = CHAVES[nome] || '', k = chaveNome(nome);
+    for (var i = 0; i < abDados.vendedores.length; i++) {
+      var v = abDados.vendedores[i];
+      if ((chave && v.chave === chave) || chaveNome(v.nome) === k) return v.nome;
+    }
+    return nome;
   }
 
   // Cabecalho: "atualizado as ..." enquanto o Salesforce responde; senao, desde quando nao responde.
