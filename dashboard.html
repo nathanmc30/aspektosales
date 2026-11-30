@@ -410,8 +410,8 @@
   // Repinta o que soma com o formulario quando a resposta do Aspekto Business chega ou envelhece.
   function renderComFormulario() {
     renderFaixa();
-    if (window._metaBH) renderMetaBH(window._metaBH);
-    if (window._metaSP) renderMetaSP(window._metaSP);
+    renderMetaBH(window._metaBH || null);
+    renderMetaSP(window._metaSP || null);
   }
   // Leads em Origens do vendedor no Aspekto Business: pela chave do e-mail, senao pelo nome.
   // null = sem dado (traco); pessoa que nao esta no Aspekto Business tambem e traco.
@@ -459,7 +459,9 @@
 
     rows.forEach(function(row) {
       var nome     = row['vendedor'] || '—';
-      var negocios = num(row['negocios']);
+      // semSalesforce: card montado so com o Aspekto Business (n8n fora): o Salesforce e traco, nunca zero.
+      var sfSem    = row['semSalesforce'] === true;
+      var negocios = sfSem ? null : num(row['negocios']);
       var minutos  = num(row['minutos_parado']);
       var status   = (row['status'] || '').toLowerCase().trim();
 
@@ -502,7 +504,7 @@
           '</div>'
         : '<div class="placar' + (colunas.length === 1 ? ' uma' : '') + '">' + colunas.join('') + '</div>';
       // Em dia e sem atraso, o selo "Atualizado" repetiria o centro: some.
-      var badgeHTML = (emDia && estado === 'ok') ? ''
+      var badgeHTML = ((emDia && estado === 'ok') || sfSem) ? ''
         : '<div class="v-badge ' + badgeClass + '"><i class="ti ' + badgeIcon + '"></i>' + badgeTexto + '</div>';
 
       var btnVerLeads = '';
@@ -581,8 +583,14 @@
   // Região vem do DDD do telefone — 31 = BH, 32-38 = interior MG.
   // Mais os leads de formulario A/B de BH de hoje (Aspekto Business), com a mesma regra de DDD.
   function renderMetaBH(d) {
-    window._metaBH = d;
     var f = formAB(), x = f && f.bh ? f.bh : null, a = anuDe('bh');
+    if (!d) {   // Salesforce nunca chegou nesta pagina (n8n fora): traco, e o CRM so na linha de baixo
+      ['v-meta-total', 'v-meta-bh', 'v-meta-interior', 'v-meta-fora', 'pct-bh', 'pct-interior', 'pct-fora']
+        .forEach(function (id) { set(id, '—'); });
+      mostrarSplit('split-meta-bh', '—', x ? num(x.hoje) : null, 'bh', a ? num(a.hoje) : null);
+      return;
+    }
+    window._metaBH = d;
     var total    = num(d.total)    + (x ? num(x.hoje)     : 0) + (a ? num(a.hoje)     : 0);
     var bh       = num(d.bh)       + (x ? num(x.capital)  : 0) + (a ? num(a.capital)  : 0);
     var interior = num(d.interior) + (x ? num(x.interior) : 0) + (a ? num(a.interior) : 0);
@@ -600,9 +608,49 @@
   // ─── Controle de loading ──────────────────────────────────────────────────────
   // A tela sai do "carregando" quando as duas fontes que ocupam area util
   // chegam: o termometro (os cards de vendedor) e a faixa mensal.
+  // 30/11/2026: com o n8n fora (o Salesforce passa por ele), a TV ficava presa aqui para sempre.
+  // Agora sai tambem quando o Salesforce falhou e o Aspekto Business chegou, e de qualquer jeito
+  // depois de SAIR_DO_LOADING_MS: mostra o que tiver, com traco no que falta.
   var totaisCarregado = false;
   var pipeCarregado   = false;
-  function checkLoading() { if (totaisCarregado && pipeCarregado) document.getElementById('loading').classList.add('hidden'); }
+  var sfFalhou        = false;
+  var SAIR_DO_LOADING_MS = 20000;
+  function esconderLoading() { document.getElementById('loading').classList.add('hidden'); }
+  function checkLoading() {
+    if ((totaisCarregado && pipeCarregado) || (sfFalhou && abDados)) esconderLoading();
+  }
+  setTimeout(esconderLoading, SAIR_DO_LOADING_MS);
+
+  // Nova tentativa depois de falha: no maximo UMA pendente por fonte. Antes, cada falha agendava
+  // outra alem do setInterval, e com o n8n fora por horas as tentativas se acumulavam sem fim.
+  var tentativa = {};
+  function tentarDeNovo(nome, fn, ms) {
+    if (tentativa[nome]) return;
+    tentativa[nome] = setTimeout(function () { tentativa[nome] = null; fn(); }, ms);
+  }
+
+  // Sem o Salesforce nesta pagina, os cards saem so com o Aspekto Business: os vendedores da
+  // ultima vez que o Salesforce respondeu neste navegador (guardados aqui), senao os do EMAIL_MAP.
+  var CHAVE_VENDEDORES = 'tv_vendedores_salesforce';
+  function guardarVendedores(rows) {
+    try { localStorage.setItem(CHAVE_VENDEDORES, JSON.stringify(rows.map(function (r) { return r['vendedor']; }))); } catch (e) {}
+  }
+  function linhasSemSalesforce() {
+    var nomes = null;
+    try { nomes = JSON.parse(localStorage.getItem(CHAVE_VENDEDORES) || 'null'); } catch (e) {}
+    if (!Array.isArray(nomes) || !nomes.length) nomes = Object.keys(EMAIL_MAP);
+    return nomes.map(function (n) { return { vendedor: n, negocios: null, minutos_parado: 0, status: '', semSalesforce: true }; });
+  }
+
+  // Cabecalho: "atualizado as ..." enquanto o Salesforce responde; senao, desde quando nao responde.
+  var sfSemRespostaDesde = null;
+  function hhmm(d) { return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
+  function marcarSalesforceFora() {
+    sfFalhou = true;
+    if (!sfSemRespostaDesde) sfSemRespostaDesde = new Date();
+    document.getElementById('update-time').textContent = 'Salesforce sem resposta desde ' + hhmm(sfSemRespostaDesde);
+    checkLoading();
+  }
 
   function loadPipe() {
     fetch(N8N_PIPE, { cache: 'no-store' })
@@ -610,21 +658,27 @@
       .then(function(json) {
         var rows = json.dados || json;
         if (Array.isArray(rows) && rows.length) {
-          renderVendedores(rows); pipeCarregado = true; checkLoading();
+          renderVendedores(rows); pipeCarregado = true; sfSemRespostaDesde = null; guardarVendedores(rows); checkLoading();
           // O relogio do cabecalho fica no pipe porque e a fonte que recarrega
           // mais rapido (10s) -- antes vinha da planilha, a cada 120s.
           document.getElementById('update-time').textContent = 'atualizado às ' +
             new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         }
       })
-      .catch(function(e) { console.error('Erro loadPipe:', e); setTimeout(loadPipe, 10000); });
+      .catch(function(e) { console.error('Erro loadPipe:', e); marcarSalesforceFora(); tentarDeNovo('pipe', loadPipe, 10000); });
   }
 
   // Meta SP direto do Clint (via n8n): leads do dia por região, DDD 11 = capital, 12-19 = interior SP
   // Mais os leads de formulario A/B de SP de hoje (Aspekto Business), com a mesma regra de DDD.
   function renderMetaSP(d) {
-    window._metaSP = d;
     var f = formAB(), x = f && f.sp ? f.sp : null, a = anuDe('sp');
+    if (!d) {
+      ['v-meta-sp', 'v-meta-sp-cap', 'v-meta-sp-int', 'v-meta-sp-fora', 'pct-sp-cap', 'pct-sp-int', 'pct-sp-fora']
+        .forEach(function (id) { set(id, '—'); });
+      mostrarSplit('split-meta-sp', '—', x ? num(x.hoje) : null, 'sp', a ? num(a.hoje) : null);
+      return;
+    }
+    window._metaSP = d;
     var total    = num(d.total)    + (x ? num(x.hoje)     : 0) + (a ? num(a.hoje)     : 0);
     var capital  = num(d.capital)  + (x ? num(x.capital)  : 0) + (a ? num(a.capital)  : 0);
     var interior = num(d.interior) + (x ? num(x.interior) : 0) + (a ? num(a.interior) : 0);
@@ -642,14 +696,14 @@
     fetch(N8N_META_SP, { cache: 'no-store' })
       .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function(json) { if (json && typeof json.total === 'number') renderMetaSP(json); })
-      .catch(function(e) { console.error('Erro loadMetaSP:', e); setTimeout(loadMetaSP, 15000); });
+      .catch(function(e) { console.error('Erro loadMetaSP:', e); tentarDeNovo('metaSP', loadMetaSP, 15000); });
   }
 
   function loadMetaBH() {
     fetch(N8N_META_BH, { cache: 'no-store' })
       .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function(json) { if (json && typeof json.total === 'number') renderMetaBH(json); })
-      .catch(function(e) { console.error('Erro loadMetaBH:', e); setTimeout(loadMetaBH, 15000); });
+      .catch(function(e) { console.error('Erro loadMetaBH:', e); tentarDeNovo('metaBH', loadMetaBH, 15000); });
   }
 
   // Faixa mensal: captacao do mes por praca, direto do Salesforce. O total ja
@@ -665,12 +719,19 @@
   // Business; o numero grande continua sendo a soma dos dois cards do lado.
   function renderFaixa() {
     var d = window._totais;
-    if (!d) return;
     var f = formAB();
     var fbh = f && f.bh ? num(f.bh.mes) : null;
     var fsp = f && f.sp ? num(f.sp.mes) : null;
     var abh = anuDe('bh') ? num(anuDe('bh').mes) : null;
     var asp = anuDe('sp') ? num(anuDe('sp').mes) : null;
+    if (!d) {
+      set('v-leads-mes', '—');
+      set('v-leads-bh-mes', '—');
+      set('v-leads-sp-mes', '—');
+      mostrarSplit('split-bh-mes', '—', fbh, 'bh', abh);
+      mostrarSplit('split-sp-mes', '—', fsp, 'sp', asp);
+      return;
+    }
     set('v-leads-mes',    num(d.total) + (fbh || 0) + (fsp || 0) + (abh || 0) + (asp || 0));
     set('v-leads-bh-mes', num(d.bh) + (fbh || 0) + (abh || 0));
     set('v-leads-sp-mes', num(d.sp) + (fsp || 0) + (asp || 0));
@@ -701,21 +762,24 @@
         if (abDados && abDados.anuncios) { anuVisto.bh = !!abDados.anuncios.bh; anuVisto.sp = !!abDados.anuncios.sp; }
         renderOrganico();
         renderComFormulario();
-        if (window._lastRows) renderVendedores(window._lastRows);
+        if (pipeCarregado && window._lastRows) renderVendedores(window._lastRows);
+        else if (sfFalhou) renderVendedores(linhasSemSalesforce());
+        checkLoading();
       })
       .catch(function(e) {
         console.error('Erro loadAB:', e);
         // Velho demais: repinta para o traco aparecer (sem isso o numero antigo ficaria na tela).
         renderOrganico();
         renderComFormulario();
-        if (window._lastRows) renderVendedores(window._lastRows);
+        if (pipeCarregado && window._lastRows) renderVendedores(window._lastRows);
+        else if (sfFalhou) renderVendedores(linhasSemSalesforce());
       });
   }
   function loadTotais() {
     fetch(N8N_TOTAIS, { cache: 'no-store' })
       .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function(json) { if (json && typeof json.total === 'number') { renderTotais(json); totaisCarregado = true; checkLoading(); } })
-      .catch(function(e) { console.error('Erro loadTotais:', e); setTimeout(loadTotais, 15000); });
+      .catch(function(e) { console.error('Erro loadTotais:', e); marcarSalesforceFora(); tentarDeNovo('totais', loadTotais, 15000); });
   }
 
   loadPipe();
