@@ -345,6 +345,25 @@
     'Nathan Santos':     'nathan.santos@grupoaspekto.com'
   };
 
+  // Quem entra na TV alem da lista do Salesforce, e quem sai dela (pedidos do Nathan de 01/12/2026).
+  // Casam pelo primeiro + ultimo nome, sem acento (chaveNome).
+  // SO_NO_CRM: vendedor sem usuario no Salesforce. O card mostra so a coluna do Aspekto Business,
+  // sem selo de espera e sem "Ver leads" (os dois vem do Salesforce). Se um dia ele ganhar usuario
+  // com o perfil Vendedor Aspekto, vem pela lista do Salesforce e esta linha nao duplica o card.
+  // Vendedor desligado no CRM nao sai sozinho daqui: tirar o nome desta lista.
+  // FORA_DA_TV: continua ativo no Salesforce com o perfil Vendedor Aspekto, mas nao aparece aqui.
+  var SO_NO_CRM  = ['Pedro Leão'];
+  var FORA_DA_TV = ['Davi Guimarães'];
+  function linhasDaTv(rows) {
+    var fora = FORA_DA_TV.map(chaveNome);
+    var saida = rows.filter(function (r) { return fora.indexOf(chaveNome(r['vendedor'])) < 0; });
+    var tem = saida.map(function (r) { return chaveNome(r['vendedor']); });
+    SO_NO_CRM.forEach(function (n) {
+      if (tem.indexOf(chaveNome(n)) < 0) saida.push({ vendedor: nomeDoCRM(n), negocios: 0, minutos_parado: 0, status: '', soNoCRM: true });
+    });
+    return saida;
+  }
+
   // ─── Helpers ─────────────────────────────────────────────────────────────────
   function num(v) {
     if (typeof v === 'number') return v;
@@ -447,6 +466,7 @@
   // ─── Render termômetro ───────────────────────────────────────────────────────
   function renderVendedores(rows) {
     window._lastRows = rows;
+    rows = linhasDaTv(rows);
     var container = document.getElementById('vendedores-container');
     var novoHash = JSON.stringify(rows) + '|' + rows.map(function(r) { return abordarAB(r['vendedor']); }).join(',');
     if (container._lastHash === novoHash) return;
@@ -461,8 +481,10 @@
     rows.forEach(function(row) {
       var nome     = row['vendedor'] || '—';
       // semSalesforce: card montado so com o Aspekto Business (n8n fora): o Salesforce e traco, nunca zero.
+      // soNoCRM: vendedor sem usuario no Salesforce (SO_NO_CRM): sem coluna do Salesforce e sem selo.
+      var soCRM    = row['soNoCRM'] === true;
       var sfSem    = row['semSalesforce'] === true;
-      var negocios = sfSem ? null : num(row['negocios']);
+      var negocios = soCRM ? 0 : sfSem ? null : num(row['negocios']);
       var minutos  = num(row['minutos_parado']);
       var status   = (row['status'] || '').toLowerCase().trim();
 
@@ -505,7 +527,7 @@
           '</div>'
         : '<div class="placar' + (colunas.length === 1 ? ' uma' : '') + '">' + colunas.join('') + '</div>';
       // Em dia e sem atraso, o selo "Atualizado" repetiria o centro: some.
-      var badgeHTML = ((emDia && estado === 'ok') || sfSem) ? ''
+      var badgeHTML = ((emDia && estado === 'ok') || sfSem || soCRM) ? ''
         : '<div class="v-badge ' + badgeClass + '"><i class="ti ' + badgeIcon + '"></i>' + badgeTexto + '</div>';
 
       var btnVerLeads = '';
